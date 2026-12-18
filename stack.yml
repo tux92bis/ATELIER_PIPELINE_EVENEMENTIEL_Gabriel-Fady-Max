@@ -14,9 +14,11 @@ x-hardening: &hardening
   user: "10001"
   cap_drop: [ALL]
   read_only: true
-  tmpfs:
-    - /tmp
-  security_opt:
+  # `tmpfs:` est ignoré par `docker stack deploy` : en Swarm, /tmp doit être un mount de type tmpfs
+  volumes:
+    - type: tmpfs
+      target: /tmp
+  security_opt:                         # ignoré en Swarm (avertissement attendu), actif en compose
     - no-new-privileges:true
 
 services:
