@@ -22,7 +22,7 @@
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_INFRA | Plateforme | <nom prénom> |
+| @tux92bis | Plateforme | Gabriel |
 
 ### Rôle 4 — CI & Ops
 
