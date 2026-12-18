@@ -25,7 +25,8 @@
 {
   "job_id": "uuid v4",
   "bucket": "uploads",
-  "key": "<job_id>/<filename>"
+  "key": "<job_id>/<filename>",
+  "submitted_at": "ISO 8601 UTC"
 }
 ```
 
@@ -48,7 +49,7 @@
 
 | Route | Requête | Réponses |
 |---|---|---|
-| `POST /upload` | multipart, champ `file`, 10 Mo max | `202 {"job_id": …}` · `400` champ manquant |
+| `POST /upload` | multipart, champ `file`, 10 Mo max | `202 {"job_id": …}` · `400` champ manquant · `413` fichier > 10 Mo |
 | `GET /status/<job_id>` | – | `200` item · `404` si inconnu |
 | `GET /healthz` | – | `200 {"status": "ok", "version": …}` · `503` si Floci inaccessible |
 | `GET /metrics` | – | `200` métriques Prometheus |
