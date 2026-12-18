@@ -22,7 +22,7 @@
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| Fadyos | CI & Ops | MECHLAOUI Fady |
+| @Fadyos | CI & Ops | MECHLAOUI Fady |
 
 <!--
 Règles :
