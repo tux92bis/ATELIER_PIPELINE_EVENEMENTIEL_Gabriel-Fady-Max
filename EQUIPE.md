@@ -10,13 +10,7 @@
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_API | API | <nom prénom> |
-
-### Rôle 2 — Worker
-
-| Login GitHub | Rôle(s) | Prénom Nom |
-|---|---|---|
-| @LOGIN_WORKER | Worker | <nom prénom> |
+| @filsuin | API, Worker | Max Remonnay |
 
 ### Rôle 3 — Plateforme
 
