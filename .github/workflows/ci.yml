@@ -129,7 +129,7 @@ jobs:
           name: image-${{ matrix.component }}
           path: /tmp
       - name: Trivy SARIF ${{ matrix.component }}
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           input: /tmp/${{ matrix.component }}.tar
           format: sarif
@@ -141,7 +141,7 @@ jobs:
         with:
           sarif_file: trivy-${{ matrix.component }}.sarif
       - name: Trivy bloquant (CRITICAL = echec)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           input: /tmp/${{ matrix.component }}.tar
           severity: CRITICAL
