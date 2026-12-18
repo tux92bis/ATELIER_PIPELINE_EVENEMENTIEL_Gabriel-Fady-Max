@@ -1,4 +1,5 @@
 # Configuration Prometheus pour `docker compose` (en Swarm : prometheus.swarm.yml)
+# Cibles du contrat d'interface v1 : API sur :8000 (GET /metrics), worker sur :9100.
 global:
   scrape_interval: 5s
   evaluation_interval: 15s
@@ -8,6 +9,18 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9090"]
 
-  # TODO(ops): ajouter les jobs `api` (api:8000, chemin /metrics) et `worker` (worker:9100).
-  #   Astuce : dns_sd_configs (type A) découvre aussi les replicas d'un `--scale`.
-  #   Doc : https://prometheus.io/docs/prometheus/latest/configuration/configuration/#dns_sd_config
+  # API : /metrics est servi par Flask sur le port 8000 (docs/CONTRAT.md).
+  # dns_sd_configs de type A découvre aussi les replicas d'un `--scale`.
+  - job_name: api
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names: ["api"]
+        type: A
+        port: 8000
+
+  # Worker : serveur de métriques sur le port 9100 (METRICS_PORT du contrat).
+  - job_name: worker
+    dns_sd_configs:
+      - names: ["worker"]
+        type: A
+        port: 9100
