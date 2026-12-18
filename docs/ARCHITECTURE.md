@@ -65,7 +65,16 @@ sequenceDiagram
 | `front` | api, prometheus, grafana (+ portainer en Swarm) | ce qui est exposé aux utilisateurs |
 | `back` | floci, init, api, worker, prometheus | données et traitements internes |
 
-> 📝 **À compléter par le rôle Plateforme** (PR relue par l'équipe) : pourquoi ce découpage ? Quel risque évite-t-il ?
+> 📝 **Découpage réseau (rôle Plateforme)** : `front` n'expose que les services destinés
+> aux utilisateurs (API, Grafana, Prometheus, Portainer en Swarm) ; `back` porte les données
+> et les traitements internes (Floci, worker, init). Seuls l'API et Prometheus sont sur les
+> deux réseaux : l'API parce qu'elle est à la fois le guichet des clients et un client de
+> Floci, Prometheus parce qu'il doit scraper l'API et le worker. Ce pont minimal réduit la
+> surface d'attaque : depuis `front`, ni Floci (S3, SQS, DynamoDB) ni le worker ne sont
+> joignables, donc un utilisateur malveillant ou une API compromise ne peut ni lire les
+> dépôts des autres étudiants, ni consommer la queue, ni interrompre le worker. Le risque
+> évité est le déplacement latéral : la segmentation contient une compromission à un seul
+> segment du réseau.
 
 ## Stockage
 

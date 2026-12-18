@@ -81,23 +81,138 @@ jobs:
       - run: pip install -r ${{ matrix.component }}/requirements-dev.txt
       - run: pytest -q ${{ matrix.component }}/tests
 
-  # TODO(ops): ajouter les jobs suivants (voir README, séquence 2) :
-  #   build : matrix [api, worker], docker/build-push-action avec cache GHA,
-  #           export de l'image en tarball (outputs: type=docker,dest=...) + upload-artifact ;
-  #   scan  : Trivy sur chaque tarball (aquasecurity/trivy-action, version épinglée),
-  #           rapport SARIF publié dans l'onglet Security, puis scan bloquant
-  #           severity CRITICAL, ignore-unfixed, exit-code 1 ;
-  #   e2e   : docker compose up -d --build --wait, tests/e2e.sh, logs si échec, down -v ;
-  #   push  : uniquement sur main (et tags v*), après e2e : ghcr.io/<owner>/<repo>/api et /worker,
-  #           tags sha-<court> et latest (semver sur tag v*) via docker/metadata-action.
-  #   Doc : https://docs.docker.com/build/ci/github-actions/
-  #   Chaque nouveau job dépend (directement ou non) de lint / unit-tests : il est donc sauté avec
-  #   eux sur une PR équipe/doc. Ajoutez-le aussi dans les needs de ci-ok.
+  # Build des deux images (sans push) : cache GitHub Actions (scope par composant),
+  # image exportée en tarball puis uploadée en artefact pour le job scan.
+  build:
+    needs: [changes, lint, unit-tests]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [api, worker]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: docker/setup-buildx-action@v3.7.1
+      - name: Build ${{ matrix.component }} (cache GHA)
+        uses: docker/build-push-action@v6.9.0
+        with:
+          context: ${{ matrix.component }}
+          tags: pipeline-${{ matrix.component }}:ci
+          outputs: type=docker,dest=/tmp/${{ matrix.component }}.tar
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+      - name: Upload de l'image en artefact
+        uses: actions/upload-artifact@v4.4.3
+        with:
+          name: image-${{ matrix.component }}
+          path: /tmp/${{ matrix.component }}.tar
+          retention-days: 1
+
+  # Scan Trivy de chaque image : d'abord un rapport SARIF (onglet Security),
+  # puis le scan bloquant (CRITICAL = échec du job ; ignore-unfixed pour ne
+  # pas pénaliser les failles sans correctif disponibles).
+  scan:
+    needs: [changes, build]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [api, worker]
+    steps:
+      - uses: actions/download-artifact@v4.1.8
+        with:
+          name: image-${{ matrix.component }}
+          path: /tmp
+      - name: Trivy SARIF ${{ matrix.component }}
+        uses: aquasecurity/trivy-action@v0.28.0
+        with:
+          input: /tmp/${{ matrix.component }}.tar
+          format: sarif
+          output: trivy-${{ matrix.component }}.sarif
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+      - name: Publication SARIF (onglet Security)
+        uses: github/codeql-action/upload-sarif@v3.27.0
+        with:
+          sarif_file: trivy-${{ matrix.component }}.sarif
+      - name: Trivy bloquant (CRITICAL = echec)
+        uses: aquasecurity/trivy-action@v0.28.0
+        with:
+          input: /tmp/${{ matrix.component }}.tar
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
+
+  # Test de bout en bout : la stack compose complète (Floci, init, api, worker)
+  # démarre, puis tests/e2e.sh enchaîne upload, traitement et vérifications.
+  e2e:
+    needs: [changes, build, scan]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Stack compose up
+        run: docker compose up -d --build --wait
+      - name: Tests end-to-end
+        run: bash tests/e2e.sh
+      - name: Logs en cas d'echec
+        if: failure()
+        run: docker compose logs --tail 100
+      - name: Nettoyage
+        if: always()
+        run: docker compose down -v --remove-orphans
+
+  # Push GHCR uniquement depuis main (et les tags v*) : images api et worker,
+  # tags sha-<court> + latest (semver sur les tags v*), via docker/metadata-action.
+  # GHCR exige un nom en minuscules : le nom du dépôt (qui contient des
+  # majuscules) est passé en minuscules via GITHUB_ENV.
+  push:
+    needs: [changes, e2e]
+    if: needs.changes.outputs.code == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [api, worker]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Nom GHCR en minuscules
+        run: echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3.3.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@v5.6.1
+        with:
+          images: ${{ env.IMAGE_PREFIX }}/${{ matrix.component }}
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+      - uses: docker/build-push-action@v6.9.0
+        with:
+          context: ${{ matrix.component }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
 
   # Job unique à rendre obligatoire dans la protection de main (séquence 2).
   ci-ok:
     if: always()
-    needs: [changes, lint, unit-tests]
+    needs: [changes, lint, unit-tests, build, scan, e2e, push]
     runs-on: ubuntu-24.04
     steps:
       - name: Tous les jobs requis sont verts
@@ -112,4 +227,10 @@ jobs:
             echo "PR équipe/doc uniquement : lint, tests, build… non requis"
             exit 0
           fi
-          for r in $RESULTS; do [ "$r" = "success" ] || exit 1; done
+          # success requis ; skipped accepté : push est sauté sur les PR (main
+          # uniquement) et les jobs sont sautés sur les PR équipe/doc. Toute
+          # autre cause de skip (un besoin en échec) apparaît en amont dans
+          # RESULTS et fait sortir la boucle en erreur.
+          for r in $RESULTS; do
+            [ "$r" = success ] || [ "$r" = skipped ] || exit 1
+          done
