@@ -19,15 +19,53 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 
-# TODO(infra): créer le bucket S3 s'il n'existe pas (head-bucket || create-bucket).
+# --- Bucket S3 : head-bucket réussit s'il existe déjà ---------------------------
+if aws s3api head-bucket --bucket "$BUCKET_NAME" 2>/dev/null; then
+  echo "==> Bucket $BUCKET_NAME déjà présent"
+else
+  echo "==> Création du bucket $BUCKET_NAME"
+  aws s3api create-bucket --bucket "$BUCKET_NAME" >/dev/null
+fi
 
-# TODO(infra): créer la DLQ, récupérer son ARN, puis créer la queue principale et lui
-#   appliquer une RedrivePolicy {deadLetterTargetArn, maxReceiveCount: 3}.
-#   create-queue n'est idempotent qu'avec des attributs identiques : appliquez les
-#   attributs avec set-queue-attributes.
-#   Doc : https://docs.aws.amazon.com/cli/latest/reference/sqs/set-queue-attributes.html
+# --- Dead-letter queue, puis son ARN -------------------------------------------
+DLQ_URL="$(aws sqs get-queue-url --queue-name "$DLQ_NAME" --query QueueUrl --output text 2>/dev/null || true)"
+if [ -z "$DLQ_URL" ]; then
+  echo "==> Création de la DLQ $DLQ_NAME"
+  aws sqs create-queue --queue-name "$DLQ_NAME" >/dev/null
+  DLQ_URL="$(aws sqs get-queue-url --queue-name "$DLQ_NAME" --query QueueUrl --output text)"
+fi
+DLQ_ARN="$(aws sqs get-queue-attributes --queue-url "$DLQ_URL" --attribute-names QueueArn \
+  --query Attributes.QueueArn --output text)"
 
-# TODO(infra): créer la table DynamoDB (clé de partition job_id de type S,
-#   PAY_PER_REQUEST) si describe-table échoue, puis attendre qu'elle soit active.
+# --- Queue principale + RedrivePolicy --------------------------------------------
+# create-queue n'est idempotent qu'avec des attributs identiques : on crée la queue nue,
+# puis on applique TOUJOURS les attributs avec set-queue-attributes.
+QUEUE_URL="$(aws sqs get-queue-url --queue-name "$QUEUE_NAME" --query QueueUrl --output text 2>/dev/null || true)"
+if [ -z "$QUEUE_URL" ]; then
+  echo "==> Création de la queue $QUEUE_NAME"
+  aws sqs create-queue --queue-name "$QUEUE_NAME" >/dev/null
+  QUEUE_URL="$(aws sqs get-queue-url --queue-name "$QUEUE_NAME" --query QueueUrl --output text)"
+fi
+echo "==> RedrivePolicy de $QUEUE_NAME vers $DLQ_NAME (maxReceiveCount=3)"
+aws sqs set-queue-attributes \
+  --queue-url "$QUEUE_URL" \
+  --attributes "{\"RedrivePolicy\":\"{\\\"deadLetterTargetArn\\\":\\\"${DLQ_ARN}\\\",\\\"maxReceiveCount\\\":3}\"}"
+
+# --- Table DynamoDB, attendue ACTIVE ---------------------------------------------
+if aws dynamodb describe-table --table-name "$TABLE_NAME" >/dev/null 2>&1; then
+  echo "==> Table $TABLE_NAME déjà présente"
+else
+  echo "==> Création de la table $TABLE_NAME (clé job_id, PAY_PER_REQUEST)"
+  aws dynamodb create-table \
+    --table-name "$TABLE_NAME" \
+    --attribute-definitions AttributeName=job_id,AttributeType=S \
+    --key-schema AttributeName=job_id,KeyType=HASH \
+    --billing-mode PAY_PER_REQUEST >/dev/null
+fi
+for _ in $(seq 1 30); do
+  STATUS="$(aws dynamodb describe-table --table-name "$TABLE_NAME" --query Table.TableStatus --output text 2>/dev/null || true)"
+  [ "$STATUS" = "ACTIVE" ] && break
+  sleep 2
+done
 
 echo "==> Init terminée"
